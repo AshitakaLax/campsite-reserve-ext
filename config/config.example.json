@@ -1,0 +1,51 @@
+{
+  "target": {
+    "facility_id": "232447",
+    "facility_name": "Upper Pines Campground",
+    "arrival_date": "2027-07-04",
+    "departure_date": "2027-07-07",
+    "release_time_iso": "2027-01-15T07:00:00-08:00",
+    "occupants": 4,
+    "equipment": "TENT"
+  },
+  "campsite_shortlist": [
+    { "rank": 1, "campsite_id": "10001", "site_label": "Site 042" },
+    { "rank": 2, "campsite_id": "10002", "site_label": "Site 045" },
+    { "rank": 3, "campsite_id": "10003", "site_label": "Site 048" },
+    { "rank": 4, "campsite_id": "10004", "site_label": "Site 051" }
+  ],
+  "timing": {
+    "clock_sync_lead_seconds": 60,
+    "prewarm_lead_seconds": 15,
+    "fire_offset_ms": 0,
+    "release_not_open_retry_ms": 250,
+    "max_release_wait_seconds": 20,
+    "request_timeout_ms": 2500,
+    "dry_run": true
+  },
+  "fallback": {
+    "enable_playwright_fallback": true,
+    "escalate_after_consecutive_network_errors": 2,
+    "escalate_on_schema_mismatch": true,
+    "single_session_cdp_port": 9222
+  },
+  "checkout": {
+    "mode": "CART_ONLY",
+    "hold_window_seconds": 900,
+    "cart_only": { "auto_focus_cart_tab": true, "sound_alert": true, "webhook_url": "" },
+    "prefill_and_hold": {
+      "fill_equipment_and_vehicle": true,
+      "fill_emergency_or_guest_info": true,
+      "check_non_payment_acknowledgments": false,
+      "vehicle_length_ft": 0,
+      "vehicle_plate": ""
+    },
+    "auto_pay": {
+      "enabled": false,
+      "max_total_price_usd": 200.0,
+      "require_exact_date_match": true,
+      "payment_source": "browser_autofill_saved_card",
+      "allow_payment_retry_on_timeout": false
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "auth": { "local_storage_key": "mock_account", "json_path": "access_token" },
+  "add_to_cart": {
+    "method": "POST",
+    "path": "/mock-api/facilities/{facility_id}/cart",
+    "body": { "campsite_id": "{campsite_id}", "arrival": "{arrival_date}", "departure": "{departure_date}" },
+    "cart_id_path": "cart.id",
+    "total_price_path": "cart.total"
+  },
+  "cart_status": {
+    "method": "GET",
+    "path": "/mock-api/cart",
+    "items_path": "items",
+    "campsite_id_path": "campsite_id",
+    "cart_id_path": "cart_id"
+  }
+}

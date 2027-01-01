@@ -1,0 +1,7 @@
+node_modules
+logs/
+config/*.json
+!config/*.example.json
+contracts/live.json
+coordinator/native-host.sh
+coordinator/native-host.bat

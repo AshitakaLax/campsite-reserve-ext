@@ -1,0 +1,14 @@
+{
+  "name": "campsite-reserve-ext",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "mock": "node mock/server.js",
+    "coordinator": "node coordinator/daemon.js",
+    "install-host": "node scripts/install-native-host.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": { "playwright": "^1.50.0" }
+}

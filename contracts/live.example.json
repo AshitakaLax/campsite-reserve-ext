@@ -1,0 +1,16 @@
+{
+  "auth": { "local_storage_key": "REPLACE_ME", "json_path": "REPLACE_ME", "header": "authorization", "prefix": "Bearer " },
+  "add_to_cart": {
+    "method": "POST",
+    "path": "REPLACE_ME",
+    "body": { "REPLACE_ME": "use {facility_id} {campsite_id} {arrival_date} {departure_date} {arrival_iso} {departure_iso}" },
+    "cart_id_path": "REPLACE_ME"
+  },
+  "cart_status": {
+    "method": "GET",
+    "path": "REPLACE_ME",
+    "items_path": "REPLACE_ME",
+    "campsite_id_path": "REPLACE_ME"
+  },
+  "ui": {}
+}

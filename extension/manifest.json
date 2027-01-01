@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Campsite Reserve",
+  "version": "0.1.0",
+  "description": "Timed, single-session Recreation.gov cart helper.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "alarms", "scripting", "tabs", "notifications", "nativeMessaging", "offscreen"],
+  "host_permissions": ["https://www.recreation.gov/*", "http://127.0.0.1/*", "http://localhost/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html" }
+}

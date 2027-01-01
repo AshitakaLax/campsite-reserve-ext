@@ -1,0 +1,102 @@
+# campsite-reserve-ext
+
+Timed, single-account Recreation.gov cart helper: a Manifest V3 Chrome extension (fast
+path), a Playwright fallback, and a small local coordinator.
+
+> **Read first.** Recreation.gov restricts automated access and third-party automated
+> purchasing. Using this against the live site can get your account suspended or your
+> reservations cancelled. It does not bypass CAPTCHAs or rate limits: it stops and alerts you.
+> `CART_ONLY` is the default.
+
+## What is and isn't verified
+
+| Piece | Status |
+| :--- | :--- |
+| Waterfall, checkout gates, handoff, extension, coordinator | Tested against the local mock, in Chromium |
+| Live calendar reading and date selection (fallback) | Checked against the public campsite page, 2027-01-01 |
+| Live `Add to Cart` result, cart page, checkout and pay selectors | **Not verified** (need a signed-in session); see `fallback/ui.js` |
+| Live fast-path endpoints | **Not included.** You supply them (below) |
+
+Without `contracts/live.json` the extension does no fast path: at T-0 it hands straight to
+Playwright, which drives the page. That needs the coordinator running.
+
+## Try it (dry run, no real site)
+
+```bash
+npm install
+```
+
+```bash
+npm test
+```
+
+```bash
+npm run mock -- waterfall
+```
+
+Then load `extension/` at `chrome://extensions` (Developer mode → Load unpacked), open its
+popup, and paste `config/config.example.json` (with `release_time_iso` a minute ahead) and
+`contracts/mock.json`.
+
+## Set up for real
+
+1. Copy `config/config.example.json` to `config/config.json` and set the facility, dates,
+   `release_time_iso` and shortlist. Campsite IDs are the number in
+   `/camping/campsites/<id>`; `site_label` should match the site name shown in the cart.
+   **Check the release time on the campground's page**; some release monthly, not daily.
+2. Start Chrome with remote debugging. Chrome requires a separate profile directory for
+   this, so sign in to Recreation.gov once in that profile:
+
+   ```bash
+   google-chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.campsite-reserve/chrome"
+   ```
+
+   While this port is open, any program on your computer can control that browser. Close it
+   after the release.
+3. Load `extension/` unpacked in that profile and note its ID.
+4. Register the native host (macOS/Linux; on Windows run without `--dir` and follow the
+   printed `reg add` line):
+
+   ```bash
+   npm run install-host -- <extension-id> --dir "$HOME/.campsite-reserve/chrome/NativeMessagingHosts"
+   ```
+
+5. Set `timing.dry_run` to `false` and start the coordinator well before the release:
+
+   ```bash
+   npm run coordinator
+   ```
+
+6. Keep one Recreation.gov tab, signed in, with an empty cart, and stop the machine sleeping.
+
+### Fast-path contract (optional)
+
+Copy `contracts/live.example.json` to `contracts/live.json`. In DevTools → Network, add a
+campsite to your cart by hand (then remove it) and record the add-to-cart request and the
+cart read request; in Application → Local Storage, find where the login token is kept.
+Fill in the paths and field names. Never paste a token or password into the file. If the
+site later changes, the extension reports a schema mismatch and hands off to Playwright.
+
+## Checkout modes
+
+- `CART_ONLY`: focus the cart, alert, count down 15 minutes.
+- `PREFILL_AND_HOLD`: also fill non-payment fields; you click Pay. Needs the coordinator.
+- `AUTO_PAY`: needs `auto_pay.enabled: true` and a price cap. Pays only if site, dates and
+  total are all readable and within limits; submits at most once. A timeout is reported as
+  ambiguous: check My Reservations, never resubmit blindly. A marker file in
+  `~/.campsite-reserve/` blocks a second submission.
+
+## Safety behavior
+
+- After any unclear add-to-cart result the cart is checked before anything else happens.
+  If it can't be read, the run stops for you.
+- CAPTCHA, expired login, unexplained 403, long rate limits: stop and alert.
+- One handoff per run, and the extension stops sending requests before it.
+
+## Layout
+
+`extension/core/` shared logic (endpoint adapter, waterfall, clock, checkout gates) ·
+`extension/` MV3 shell · `coordinator/` daemon and native host · `fallback/` Playwright ·
+`mock/` stub server · `test/`
+
+Logs go to `logs/run_<date>.jsonl`. `webhook_url` and OS notifications need the coordinator.
