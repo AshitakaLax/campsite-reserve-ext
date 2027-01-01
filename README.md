@@ -20,6 +20,21 @@ path), a Playwright fallback, and a small local coordinator.
 Without `contracts/live.json` the extension does no fast path: at T-0 it hands straight to
 Playwright, which drives the page. That needs the coordinator running.
 
+## Install from a release (Chrome or Edge)
+
+Download `campsite-reserve-extension-<version>.zip` from the repository's Releases page and
+unzip it into a folder you keep. Open `chrome://extensions` or `edge://extensions`, turn on
+Developer mode, choose **Load unpacked** and pick that folder. The popup shows the version at
+the bottom. The coordinator and fallback run from the source code of the same release.
+
+For Edge, use `msedge` in place of `google-chrome` below and add `--edge` to `install-host`.
+
+## Releasing
+
+1. Set the same new version in `extension/manifest.json` and `package.json`.
+2. Publish a GitHub release tagged `v<version>`. The `Release` workflow checks that the tag
+   matches, runs the tests, and attaches the extension zip to the release.
+
 ## Try it (dry run, no real site)
 
 ```bash

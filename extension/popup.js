@@ -1,4 +1,5 @@
 const $ = (id) => document.getElementById(id);
+$('version').textContent = `Version ${chrome.runtime.getManifest().version}`;
 
 async function render() {
   const { status } = await chrome.storage.local.get('status');

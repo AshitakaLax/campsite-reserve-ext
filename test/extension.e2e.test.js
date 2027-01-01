@@ -39,6 +39,8 @@ test('standalone extension wins a cart hold', { timeout: 60000 }, async () => {
   try {
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${id}/popup.html`);
+    const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+    assert.equal(await popup.textContent('#version'), `Version ${version}`);
     await popup.fill('#config', JSON.stringify(rawConfig(mock.url, { releaseInMs: 5000 })));
     await popup.fill('#contract', JSON.stringify(contract));
     await popup.click('#arm');

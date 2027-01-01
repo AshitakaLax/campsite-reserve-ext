@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Usage: npm run install-host -- <extension-id> [--dir <NativeMessagingHosts dir>]
+// Usage: npm run install-host -- <extension-id> [--edge] [--dir <NativeMessagingHosts dir>]
 import { writeFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NAME = 'com.campsite_reserve.coordinator';
-const [id, flag, custom] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const edge = args.includes('--edge');
+const [id, flag, custom] = args.filter((a) => a !== '--edge');
 if (!/^[a-p]{32}$/.test(id ?? '')) {
   console.error('Pass the 32-letter extension ID shown on chrome://extensions');
   process.exit(1);
@@ -22,8 +24,8 @@ writeFileSync(launcher, win
 if (!win) chmodSync(launcher, 0o755);
 
 const defaults = {
-  darwin: join(homedir(), 'Library/Application Support/Google/Chrome/NativeMessagingHosts'),
-  linux: join(homedir(), '.config/google-chrome/NativeMessagingHosts'),
+  darwin: join(homedir(), 'Library/Application Support', edge ? 'Microsoft Edge' : 'Google/Chrome', 'NativeMessagingHosts'),
+  linux: join(homedir(), '.config', edge ? 'microsoft-edge' : 'google-chrome', 'NativeMessagingHosts'),
   win32: dir,
 };
 // With --user-data-dir, Chrome on macOS/Linux looks in <user-data-dir>/NativeMessagingHosts.
@@ -35,4 +37,4 @@ writeFileSync(manifest, JSON.stringify({
   allowed_origins: [`chrome-extension://${id}/`],
 }, null, 2));
 console.log(`Wrote ${manifest}`);
-if (win) console.log(`Now run:\nreg add "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NAME}" /ve /t REG_SZ /d "${manifest}" /f`);
+if (win) console.log(`Now run:\nreg add "HKCU\\Software\\${edge ? 'Microsoft\\Edge' : 'Google\\Chrome'}\\NativeMessagingHosts\\${NAME}" /ve /t REG_SZ /d "${manifest}" /f`);
