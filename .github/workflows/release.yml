@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check that the tag matches the extension version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          manifest=$(jq -r .version extension/manifest.json)
+          package=$(jq -r .version package.json)
+          if [ "$TAG" != "v$manifest" ] || [ "$manifest" != "$package" ]; then
+            echo "::error::tag $TAG, manifest $manifest and package.json $package must agree"
+            exit 1
+          fi
+          echo "VERSION=$manifest" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
+      - name: Package the extension (one zip for Chrome and Edge)
+        run: cd extension && zip -r "../campsite-reserve-extension-$VERSION.zip" .
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" "campsite-reserve-extension-$VERSION.zip" --clobber
