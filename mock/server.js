@@ -10,18 +10,19 @@ export const SCENARIOS = {
   not_open: { 10001: ['not_open', 'not_open', 'not_open', 'ok'] },
   rate_limit: { 10001: ['rate_limit', 'ok'] },
   escalation: { 10001: ['taken'], 10002: ['malformed', 'ok'] },
+  reserved: { 10001: ['reserved'] },
   ghost_hold: { 10001: ['ghost'] }, // hold is created but the response is a 502
   captcha: { 10001: ['captcha'] },
   auth: { 10001: ['auth'] },
 };
 
 const page = (title, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
-<script>localStorage.setItem('mock_account', JSON.stringify({access_token:'mock-token'}))</script>${body}`;
+<script>localStorage.setItem('mock_account', JSON.stringify({access_token:'mock-token'}))</script>${body}<iframe title="reCAPTCHA" src="/recaptcha/anchor?size=invisible" width="256" height="60" style="visibility:hidden"></iframe>`;
 
 const label = (d) => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(d);
 
-export async function startMock({ port = 0, scenario = 'happy', total = 78, payment = 'ok' } = {}) {
-  const state = { attempts: [], cart: [], payments: 0, steps: structuredClone(SCENARIOS[scenario] ?? {}), total, payment };
+export async function startMock({ port = 0, scenario = 'happy', total = 78, payment = 'ok', opensAt = Date.now() + 86400000 } = {}) {
+  const state = { attempts: [], cart: [], payments: 0, steps: structuredClone(SCENARIOS[scenario] ?? {}), total, payment, opensAt };
   const next = (id) => {
     const steps = state.steps[id];
     return !steps ? 'ok' : steps.length > 1 ? steps.shift() : steps[0];
@@ -46,6 +47,27 @@ export async function startMock({ port = 0, scenario = 'happy', total = 78, paym
     return [200, { unexpected: true }];
   }
 
+  // Mirrors the live availability grid and its "When can I reserve" dialog.
+  function gridPage() {
+    const rows = [['10001', '040'], ['10002', '041']].map(([id, name]) => `<tr id="${id}"><th><a>${name} </a></th>
+<td class="loop-name">Willow Flat </td><td class="available"><button aria-label="Jul 1, 2027 - Site ${name} is available">A</button></td>
+${[4, 5].map((d) => `<td class="not-yet-released"><div><button class="rec-availability-date" data-day="${d}" aria-label="Jul ${d}, 2027 - Site ${name} is Not Yet Released. Click NR to learn more.">NR</button></div></td>`).join('')}</tr>`).join('');
+    return page('Mock Campground, Mock Forest - Recreation.gov', `<table id="availability-table"><tbody>${rows}</tbody></table>
+<script>
+const opens = new Date(${state.opensAt});
+const two = (n) => String(n).padStart(2, '0');
+document.querySelectorAll('.rec-availability-date').forEach((b) => b.addEventListener('click', () => setTimeout(() => {
+  const d = document.createElement('div');
+  d.setAttribute('role', 'dialog');
+  const h = opens.getHours();
+  d.innerHTML = '<p>For stays beginning on 07/0' + b.dataset.day + '/2027, check back on ' + two(opens.getMonth() + 1) + '/' + two(opens.getDate()) + '/' + opens.getFullYear()
+    + ' at ' + two(h % 12 || 12) + ':' + two(opens.getMinutes()) + (h < 12 ? ' AM' : ' PM') + ' MST.</p><button>Got it</button>';
+  d.querySelector('button').onclick = () => d.remove();
+  document.body.append(d);
+}, 150)));
+</script>`);
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://mock');
     let raw = '';
@@ -56,6 +78,7 @@ export async function startMock({ port = 0, scenario = 'happy', total = 78, paym
       res.end(json ? JSON.stringify(body) : body);
     };
     const path = url.pathname;
+    if (path.startsWith('/recaptcha/')) return send(200, '');
 
     if (path.startsWith('/mock-api/')) {
       if (req.headers.authorization !== 'Bearer mock-token') return send(401, { error: 'unauthorized' });
@@ -73,11 +96,26 @@ export async function startMock({ port = 0, scenario = 'happy', total = 78, paym
       return send(200, { ok: true });
     }
 
+    const feed = path.match(/^\/api\/camps\/availability\/campsite\/(\d+)\/all$/)?.[1];
+    if (feed) {
+      // Mirrors the live feed: NYR/Open = not bookable as an arrival yet.
+      const steps = state.steps[feed] ?? [];
+      const night = steps[0] === 'not_open' ? 'Open' : steps[0] === 'reserved' ? 'Reserved' : 'Available';
+      if (steps[0] === 'not_open' && steps.length > 1) steps.shift();
+      const availabilities = {};
+      for (let t = Date.UTC(2027, 6, 1); t < Date.UTC(2027, 8, 1); t += 86400000) {
+        availabilities[new Date(t).toISOString().replace('.000', '')] = night;
+      }
+      return send(200, { availability: { campsite_id: feed, availabilities } });
+    }
+    const grid = path.match(/^\/camping\/campgrounds\/(\d+)/)?.[1];
+    if (grid) return send(200, gridPage());
+
     const site = path.match(/^\/camping\/campsites\/(\d+)$/)?.[1];
     if (site) {
       const unreleased = state.steps[site]?.[0] === 'not_open';
-      if (unreleased) next(site);
-      const status = unreleased ? 'Not Yet Released' : 'Available';
+      // Before release the live calendar can label an arrival date "Checkout".
+      const status = unreleased ? 'Checkout' : 'Available';
       // Two months around July 2027, mirroring the live calendar's aria-labels.
       const cells = [];
       for (let t = Date.UTC(2027, 6, 1); t < Date.UTC(2027, 8, 1); t += 86400000) {

@@ -13,11 +13,11 @@ path), a Playwright fallback, and a small local coordinator.
 | Piece | Status |
 | :--- | :--- |
 | Waterfall, checkout gates, handoff, extension, coordinator | Tested against the local mock, in Chromium |
-| Live calendar reading and date selection (fallback) | Checked against the public campsite page, 2027-01-01 |
-| Live `Add to Cart` result, cart page, checkout and pay selectors | **Not verified** (need a signed-in session); see `fallback/ui.js` |
+| Right-click scheduling, opening time, availability feed, calendar date selection | Checked against the live public pages, 2027-01-02 |
+| Live `Add to Cart` result, signed-in cart, checkout and pay selectors | **Not verified** (need a signed-in session); see `extension/core/ui.js` |
 | Live fast-path endpoints | **Not included.** You supply them (below) |
 
-Without `contracts/live.json` the extension does no fast path: at T-0 it hands straight to
+For coordinator runs, without `contracts/live.json` the extension does no fast path: at T-0 it hands straight to
 Playwright, which drives the page. That needs the coordinator running.
 
 ## Install from a release (Chrome or Edge)
@@ -28,6 +28,22 @@ Developer mode, choose **Load unpacked** and pick that folder. The popup shows t
 the bottom. The coordinator and fallback run from the source code of the same release.
 
 For Edge, use `msedge` in place of `google-chrome` below and add `--edge` to `install-host`.
+
+## Schedule a site from the availability grid
+
+1. On a campground's availability page, right-click an **NR** square.
+2. Set the number of nights. The opening time is read from Recreation.gov's own NR message,
+   in your timezone; correct it if needed. Click **Schedule**.
+3. Open **Scheduled reservations** from the popup (or the panel) to see, reorder or cancel.
+
+When the site opens, the extension adds it to your cart and alerts you. **You check out and
+pay within 15 minutes**; scheduled sites never pay automatically. No coordinator is needed.
+
+- The browser must be open, the computer awake, and you must be signed in with an empty cart.
+  Use **Check sign-in and cart** on the schedules page beforehand. The run takes over your
+  Recreation.gov tab from five minutes before opening.
+- Sites opening at the same moment are tried top to bottom, and only the first success is held.
+- After installing or updating the extension, refresh open Recreation.gov tabs.
 
 ## Releasing
 

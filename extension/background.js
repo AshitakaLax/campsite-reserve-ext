@@ -1,15 +1,18 @@
-import { loadConfig, baseUrl } from './core/config.js';
+import { loadConfig, baseUrl, LIVE_BASE_URL } from './core/config.js';
 import { contractProblems } from './core/adapter.js';
 import { pageRequest } from './core/request.js';
 import { createFastRunner } from './core/fast-runner.js';
 import { runRelease } from './core/release.js';
 import { buildHandoff } from './core/handoff.js';
 import { holdExpiresAt } from './core/checkout.js';
+import { createDomRunner } from './core/dom-runner.js';
+import { createSchedule, nextGroup, groupConfig, groupResults, PENDING, LATE_GRACE_MS } from './core/schedule.js';
 
 const HOST = 'com.campsite_reserve.coordinator';
 const LEAD_MS = 10 * 60_000;
 let port = null;
-let active = null; // AbortController: the single execution lock for this profile
+// The single execution lock for this profile: { controller, kind: 'armed' | 'schedule' | 'check' }.
+let active = null;
 
 const setStatus = async (status, extra = {}) => {
   await chrome.storage.local.set({ status: { status, at: Date.now(), ...extra } });
@@ -77,6 +80,7 @@ const inPage = (tabId) => async (request) => {
 
 async function arm(rawConfig, contract) {
   const config = loadConfig(rawConfig);
+  if (active && active.kind !== 'armed') throw new Error('A scheduled reservation is running');
   disarm();
   await chrome.storage.local.set({ armed: { config: rawConfig, contract: contract ?? null } });
   const release = Date.parse(config.target.release_time_iso);
@@ -90,16 +94,22 @@ async function arm(rawConfig, contract) {
 }
 
 function disarm() {
-  active?.abort();
-  active = null;
+  if (active?.kind === 'armed') {
+    active.controller.abort();
+    active = null;
+  }
   chrome.alarms.clear('release');
   chrome.storage.local.remove('armed');
   setStatus('IDLE');
 }
 
 async function execute() {
-  if (active) return;
-  const controller = (active = new AbortController());
+  if (active) {
+    if (active.kind !== 'armed') await setStatus('ERROR', { error: 'A scheduled reservation was already running' });
+    return;
+  }
+  const lock = (active = { controller: new AbortController(), kind: 'armed' });
+  const { controller } = lock;
   const { armed } = await chrome.storage.local.get('armed');
   if (!armed) { active = null; return; }
   connect();
@@ -127,11 +137,149 @@ async function execute() {
     await finish(result, config, tab);
   } finally {
     clearInterval(keepAlive);
-    if (active === controller) active = null;
+    if (active === lock) active = null;
   }
 }
 
-async function finish(result, config, tab) {
+// ---- Scheduled reservations (right-click an NR square) ----
+
+let storeQueue = Promise.resolve();
+/** Serialized read-modify-write, so the page and a run cannot overwrite each other. */
+function updateSchedules(change) {
+  const next = storeQueue.then(async () => {
+    const { schedules = [] } = await chrome.storage.local.get('schedules');
+    const updated = await change(schedules);
+    if (updated) await chrome.storage.local.set({ schedules: updated });
+  });
+  storeQueue = next.catch(() => {});
+  return next;
+}
+const applyResults = (results) => updateSchedules((list) => list.map((s) => ({ ...s, ...results.find((r) => r.id === s.id) })));
+
+const navigateTab = (tabId) => async (url) => {
+  const done = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { stop(); reject(new Error('page load timed out')); }, 10_000);
+    const stop = () => { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(listener); };
+    const listener = (id, info) => { if (id === tabId && info.status === 'complete') { stop(); resolve(); } };
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+  done.catch(() => {});
+  await chrome.tabs.update(tabId, { url });
+  await done;
+};
+
+function pageDriver(tabId) {
+  return {
+    navigate: navigateTab(tabId),
+    async run(func, arg) {
+      const [frame] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [arg] });
+      if (frame?.result === undefined || frame.result === null) throw new Error('page went away');
+      return frame.result;
+    },
+  };
+}
+
+async function focusTab(tab) {
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+}
+
+/** Starts the next group once it is within 10 minutes; otherwise sets an alarm for it. */
+async function tick() {
+  if (active) return;
+  const { schedules = [] } = await chrome.storage.local.get('schedules');
+  const group = nextGroup(schedules);
+  if (!group || active) return;
+  const now = Date.now();
+  if (now > group.release + LATE_GRACE_MS) {
+    await applyResults(group.entries.map((s) => ({ id: s.id, status: 'MISSED', reason: 'The browser was not running' })));
+    await notify('Missed a scheduled reservation', group.entries.map((s) => s.site_label).join(', '));
+    return tick();
+  }
+  if (group.release - now > LEAD_MS) {
+    await chrome.alarms.create('schedule', { when: group.release - LEAD_MS });
+    return;
+  }
+  await runGroup();
+}
+
+async function runGroup() {
+  if (active) return;
+  const lock = (active = { controller: new AbortController(), kind: 'schedule' });
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 10_000);
+  let entries = [];
+  try {
+    // Entries can be added, removed or reordered until five minutes before release.
+    const read = async () => nextGroup((await chrome.storage.local.get('schedules')).schedules ?? []);
+    let group = await read();
+    while (group && Date.now() < group.release - 5 * 60_000) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (lock.controller.signal.aborted) return;
+      group = await read();
+      if (!group || group.release - Date.now() > LEAD_MS) return;
+    }
+    if (!group) return;
+    entries = group.entries;
+    const config = groupConfig(entries);
+    await applyResults(entries.map((s) => ({ id: s.id, status: 'RUNNING' })));
+    const base = baseUrl(config);
+    const tab = await siteTab(base);
+    await focusTab(tab); // background tabs are throttled
+    const runner = createDomRunner({ driver: pageDriver(tab.id), base, config });
+    const result = await runRelease({
+      config, runner, base, log, canEscalate: false, signal: lock.controller.signal, lateMs: LATE_GRACE_MS,
+      hooks: { warn: (reason) => notify('Check before your site opens', WARNINGS[reason] ?? 'Could not confirm your cart is empty. Open it and check.', config) },
+    });
+    const expires = result.outcome === 'CART_WON' ? holdExpiresAt(config, result.won_at) : undefined;
+    await applyResults(groupResults(entries, result, expires));
+    await finish(result, config, tab, true);
+  } catch (e) {
+    await applyResults(entries.map((s) => ({ id: s.id, status: 'NEEDS_YOU', reason: e.message })));
+    await notify('A scheduled reservation failed', e.message);
+  } finally {
+    clearInterval(keepAlive);
+    if (active === lock) active = null;
+    tick().catch(() => {});
+  }
+}
+
+const WARNINGS = {
+  AUTH_EXPIRED: 'You are signed out of Recreation.gov. Sign in now.',
+  CART_NOT_EMPTY: 'Your cart is not empty. Check out or empty it now.',
+  CAPTCHA_REQUIRED: 'Recreation.gov is asking for a CAPTCHA.',
+};
+
+/** Lets the user confirm days ahead that sign-in and the cart can be read. */
+async function checkNow() {
+  if (active) throw new Error('A reservation run is in progress');
+  const lock = (active = { controller: new AbortController(), kind: 'check' });
+  try {
+    const { schedules = [] } = await chrome.storage.local.get('schedules');
+    const base = schedules.find((s) => s.status === PENDING)?.base ?? LIVE_BASE_URL;
+    const tab = await siteTab(base);
+    const cart = await createDomRunner({ driver: pageDriver(tab.id), base, config: null }).checkCart({ campsite_id: '0' });
+    if (cart.state === 'empty') return 'Ready: you are signed in and your cart is empty.';
+    throw new Error(WARNINGS[cart.state === 'other' ? 'CART_NOT_EMPTY' : cart.reason] ?? 'Could not confirm your cart is empty. Scheduled runs stop when that happens, so open the cart and check.');
+  } finally {
+    if (active === lock) active = null;
+    tick().catch(() => {});
+  }
+}
+
+const openSchedules = async () => {
+  const url = chrome.runtime.getURL('schedules.html');
+  const [tab] = await chrome.tabs.query({ url });
+  if (tab) await focusTab(tab); else await chrome.tabs.create({ url });
+};
+
+/** A worker restart loses the in-memory run, so nothing may be left marked RUNNING. */
+const recover = () => updateSchedules((list) => list.map((s) => {
+  if (s.status !== 'RUNNING') return s;
+  // Before release nothing was sent, so it is safe to start over.
+  return Date.now() < Date.parse(s.release_time_iso) ? { ...s, status: PENDING } : { ...s, status: 'NEEDS_YOU', reason: 'INTERRUPTED' };
+}));
+
+async function finish(result, config, tab, scheduled = false) {
   await log({ event: result.outcome, reason: result.reason, rank: result.site?.rank, site_id: result.site?.campsite_id });
 
   if (result.outcome === 'CART_WON') {
@@ -142,11 +290,14 @@ async function finish(result, config, tab) {
     await chrome.tabs.update(tab.id, { url: `${baseUrl(config)}/cart`, active: focus });
     if (focus) await chrome.windows.update(tab.windowId, { focused: true });
     await loaded(tab.id); // let the coordinator's checkout start from a settled page
-    const handled = send({ type: 'cart_won', result, expires });
+    // Scheduled runs always stop at the cart; the coordinator only knows its own run.
+    const handled = !scheduled && send({ type: 'cart_won', result, expires });
     const manual = config.checkout.mode !== 'CART_ONLY' && !handled ? ' No coordinator connected: finish checkout by hand.' : '';
     await notify(`Cart hold: ${result.site.site_label}`, `Complete checkout by ${new Date(expires).toLocaleTimeString()}.${manual}`, config);
     return;
   }
+
+  if (result.reason === 'DISARMED') return setStatus('IDLE');
 
   if (result.outcome === 'ESCALATE') {
     // We have stopped issuing requests; only now does ownership move.
@@ -159,28 +310,54 @@ async function finish(result, config, tab) {
   }
 
   await setStatus(result.outcome, { reason: result.reason });
-  await chrome.tabs.update(tab.id, { active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
-  send({ type: 'attention', outcome: result.outcome, reason: result.reason });
+  await focusTab(tab);
+  if (!scheduled) send({ type: 'attention', outcome: result.outcome, reason: result.reason });
   await notify('Campsite Reserve needs you', result.reason, config);
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'release') execute().catch((e) => setStatus('ERROR', { error: e.message }));
   if (alarm.name === 'reconnect') connect();
+  // Every alarm also re-checks the schedule, in case Chrome dropped the exact one.
+  ready.then(tick).catch(() => {});
 });
+
+const handlers = {
+  'schedule.add': async ({ item }, sender) => {
+    // The page supplies the details, but not where it is.
+    const entry = createSchedule({ ...item, base: new URL(sender.url).origin }, (await chrome.storage.local.get('schedules')).schedules ?? []);
+    await updateSchedules((list) => [...list, entry]);
+    tick().catch(() => {});
+  },
+  'schedule.open': () => openSchedules(),
+};
+// Only the extension's own pages may call these; content scripts run beside web content.
+const privileged = {
+  arm: (m) => arm(m.config, m.contract),
+  disarm: () => disarm(),
+  'schedule.remove': ({ id }) => updateSchedules((list) => list.filter((s) => s.id !== id || s.status === 'RUNNING')),
+  'schedule.clear': () => updateSchedules((list) => list.filter((s) => [PENDING, 'RUNNING'].includes(s.status))),
+  'schedule.up': ({ id, before }) => updateSchedules((list) => {
+    const moved = list.find((s) => s.id === id);
+    const rest = list.filter((s) => s.id !== id);
+    const at = rest.findIndex((s) => s.id === before);
+    return moved && at >= 0 ? [...rest.slice(0, at), moved, ...rest.slice(at)] : null;
+  }),
+  'schedule.stop': () => { if (active?.kind === 'schedule') active.controller.abort(); },
+  'schedule.check': () => checkNow(),
+};
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || message.type === 'beep') return false;
-  const handlers = {
-    arm: () => arm(message.config, message.contract),
-    disarm: () => disarm(),
-    connect: () => connect(),
-  };
-  Promise.resolve(handlers[message.type]?.())
-    .then(() => reply({ ok: true }), (e) => reply({ ok: false, error: e.message }));
+  const own = sender.url?.startsWith(chrome.runtime.getURL(''));
+  const handler = handlers[message.type] ?? (own ? privileged[message.type] : undefined);
+  ready.then(() => { if (!handler) throw new Error('Not allowed'); return handler(message, sender); })
+    .then((value) => reply({ ok: true, value }), (e) => reply({ ok: false, error: e.message }));
   return true;
 });
 
+const ready = recover();
+ready.then(tick).catch(() => {});
+chrome.runtime.onStartup.addListener(() => {}); // wake when the browser opens
 chrome.alarms.create('reconnect', { periodInMinutes: 0.5 });
 connect();

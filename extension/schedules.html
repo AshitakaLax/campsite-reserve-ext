@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Scheduled reservations</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5dbd6, #3a423c); --muted: light-dark(#5a655d, #a3aea6); --accent: light-dark(#2e7d32, #81c784); }
+  body { font: 15px/1.45 system-ui, sans-serif; max-width: 1040px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  p { color: var(--muted); max-width: 70ch; margin: 0 0 16px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 500; }
+  th, td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td small { display: block; color: var(--muted); }
+  td:last-child { white-space: nowrap; text-align: right; }
+  .countdown { font-variant-numeric: tabular-nums; }
+  a { color: var(--accent); font-weight: 600; }
+  button { font: inherit; font-size: 13px; padding: 4px 10px; margin-left: 6px; cursor: pointer; }
+  .bar button { margin: 0 6px 0 0; }
+  tr[data-status="IN_CART"] td:nth-child(4), tr[data-status="RUNNING"] td:nth-child(4) { color: var(--accent); font-weight: 600; }
+  tr[data-status="NEEDS_YOU"] td:nth-child(4) { color: light-dark(#b3261e, #f2b8b5); font-weight: 600; }
+  #message { min-height: 1.5em; margin-top: 12px; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 32px; }
+</style>
+<h1>Scheduled reservations</h1>
+<p>When a site opens, it is added to your cart and you get an alert. You then have 15 minutes to check out and pay yourself. Sites that open at the same moment are tried from top to bottom, and only the first one that succeeds is held.</p>
+<p>Keep the browser open, the computer awake, and Recreation.gov signed in with an empty cart.</p>
+<div class="bar"><button id="check">Check sign-in and cart</button><button id="clear" hidden>Clear finished</button></div>
+<div id="message" role="status"></div>
+<div id="empty" hidden>Nothing scheduled yet. On a campground's availability grid, right-click an <b>NR</b> square.</div>
+<div class="scroll"><table id="table" hidden>
+  <thead><tr><th>Site</th><th>Stay</th><th>Opens (your time)</th><th>Status</th><th></th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<footer id="version"></footer>
+<script type="module" src="schedules.js"></script>
+</html>
