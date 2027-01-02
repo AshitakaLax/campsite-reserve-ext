@@ -8,6 +8,7 @@
 </style>
 <strong id="status">IDLE</strong>
 <div id="countdown"></div>
+<p><button id="update" hidden style="background:#2e7d32;color:#fff;border:0;border-radius:5px;padding:8px 12px;width:100%;font:inherit;font-weight:600;cursor:pointer"></button></p>
 <p><button id="schedules">Scheduled reservations</button></p>
 <p>Standalone use (the coordinator arms automatically):</p>
 <textarea id="config" placeholder="config JSON"></textarea>
@@ -16,4 +17,6 @@
 <div id="error" style="color:#b00"></div>
 <pre id="events"></pre>
 <footer id="version" style="color:#666;font-size:11px"></footer>
+<a id="updates" href="update.html" target="_blank" style="font-size:11px">Check for updates</a>
+<script type="module" src="update-button.js"></script>
 <script type="module" src="popup.js"></script>

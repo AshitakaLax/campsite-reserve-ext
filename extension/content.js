@@ -1,49 +1,97 @@
-// Right-click an NR (not yet released) square on a campground's availability grid to
-// schedule that site. Runs as a classic content script, so it cannot import modules.
+// Right-click a square that is not open yet on a campground's availability grid (NR on
+// Recreation.gov, X or the small "a" on Utah State Parks) to schedule that site. Runs as a classic content script, so it cannot import modules.
 (() => {
-  const CELL = '#availability-table td.not-yet-released, #availability-table button[aria-label*="Not Yet Released"]';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const two = (n) => String(n).padStart(2, '0');
   const isoDate = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
   let host = null;
 
-  function readCell(target) {
-    const td = target.closest?.(CELL)?.closest('td');
-    const button = td?.querySelector('button[aria-label]');
-    const row = td?.closest('tr');
-    // e.g. "Jul 2, 2027 - Site 034 is Not Yet Released. Click NR to learn more."
-    const m = button?.getAttribute('aria-label').match(/^(\w+ \d{1,2}, \d{4}) - Site (.+?) is Not Yet Released/i);
-    const facility = location.pathname.match(/\/campgrounds\/(\d+)/)?.[1];
-    if (!m || !/^\d+$/.test(row?.id ?? '') || !facility) return null;
-    return {
-      button,
-      item: {
-        base: location.origin,
-        facility_id: facility,
-        facility_name: document.title.split(/,| - /)[0].trim(),
-        campsite_id: row.id,
-        site_label: `Site ${m[2].trim()}`,
-        loop: row.querySelector('.loop-name')?.textContent.trim() ?? '',
-        arrival_date: isoDate(new Date(m[1])),
-      },
-    };
-  }
+  // One adapter per website: which squares, what they say, and when they open.
+  const recreation = {
+    grid: '#availability-table',
+    cells: '#availability-table td.not-yet-released, #availability-table button[aria-label*="Not Yet Released"]',
+    source: 'Opening time read from Recreation.gov.',
+    read(target) {
+      const td = target.closest?.(this.cells)?.closest('td');
+      const button = td?.querySelector('button[aria-label]');
+      const row = td?.closest('tr');
+      // e.g. "Jul 2, 2027 - Site 034 is Not Yet Released. Click NR to learn more."
+      const m = button?.getAttribute('aria-label').match(/^(\w+ \d{1,2}, \d{4}) - Site (.+?) is Not Yet Released/i);
+      const facility = location.pathname.match(/\/campgrounds\/(\d+)/)?.[1];
+      if (!m || !/^\d+$/.test(row?.id ?? '') || !facility) return null;
+      return {
+        button,
+        item: {
+          site: 'recreation',
+          facility_id: facility,
+          facility_name: document.title.split(/,| - /)[0].trim(),
+          campsite_id: row.id,
+          site_label: `Site ${m[2].trim()}`,
+          loop: row.querySelector('.loop-name')?.textContent.trim() ?? '',
+          arrival_date: isoDate(new Date(m[1])),
+        },
+      };
+    },
+    /** Recreation.gov's own NR dialog states the opening time, in this browser's timezone. */
+    async opens({ button, item }) {
+      const pattern = /beginning on (\d\d)\/(\d\d)\/(\d{4}), check back on (\d\d)\/(\d\d)\/(\d{4}) at (\d\d?):(\d\d) ([AP])M/i;
+      button.click();
+      for (let i = 0; i < 50; i++) {
+        await wait(50);
+        const dialog = [...document.querySelectorAll('[role="dialog"]')].find((d) => pattern.test(d.textContent));
+        if (!dialog) continue;
+        const [, sm, sd, sy, m, d, y, h, min, half] = dialog.textContent.match(pattern);
+        [...dialog.querySelectorAll('button')].find((b) => /got it|close/i.test(b.textContent || b.getAttribute('aria-label')))?.click();
+        if (`${sy}-${sm}-${sd}` !== item.arrival_date) return {};
+        return { at: new Date(+y, m - 1, +d, (h % 12) + (/p/i.test(half) ? 12 : 0), +min) };
+      }
+      return {};
+    },
+  };
 
-  /** Recreation.gov's own NR dialog states the opening time, in this browser's timezone. */
-  async function readRelease({ button, item }) {
-    const pattern = /beginning on (\d\d)\/(\d\d)\/(\d{4}), check back on (\d\d)\/(\d\d)\/(\d{4}) at (\d\d?):(\d\d) ([AP])M/i;
-    button.click();
-    for (let i = 0; i < 50; i++) {
-      await wait(50);
-      const dialog = [...document.querySelectorAll('[role="dialog"]')].find((d) => pattern.test(d.textContent));
-      if (!dialog) continue;
-      const [, sm, sd, sy, m, d, y, h, min, half] = dialog.textContent.match(pattern);
-      [...dialog.querySelectorAll('button')].find((b) => /got it|close/i.test(b.textContent || b.getAttribute('aria-label')))?.click();
-      if (`${sy}-${sm}-${sd}` !== item.arrival_date) return null;
-      return new Date(+y, m - 1, +d, (h % 12) + (/p/i.test(half) ? 12 : 0), +min);
-    }
-    return null;
-  }
+  const utah = {
+    grid: '.td.status',
+    cells: '.td.status.x, .td.status.b', // "X", and the small "a" in a triangle
+    source: 'Worked out from this site\'s booking window: midnight Mountain Time. If it opens later, it keeps checking for 12 hours.',
+    /** First date shown: the paging links point two weeks either side of it. */
+    start() {
+      const linked = (n) => document.querySelector(`.weeknav.week${n} a`)?.getAttribute('href')?.match(/calarvdate=(\d\d)\/(\d\d)\/(\d{4})/);
+      const shown = Number(document.querySelector('.th.calendar .date')?.textContent);
+      for (const [link, shift] of [[linked(2), -14], [linked(1), 14]]) {
+        if (!link) continue;
+        const date = new Date(+link[3], link[1] - 1, +link[2] + shift);
+        if (date.getDate() === shown) return date; // must agree with the header
+      }
+      return null;
+    },
+    read(target) {
+      const cell = target.closest?.(this.cells);
+      const row = cell?.closest('.br');
+      const link = row?.querySelector('.siteListLabel a[href*="siteId="]');
+      const start = link && this.start();
+      if (!start) return null;
+      const query = new URL(link.href).searchParams;
+      const index = [...row.querySelectorAll('.td.status')].indexOf(cell);
+      return {
+        item: {
+          site: 'utah',
+          facility_id: query.get('parkId'),
+          facility_name: (document.querySelector('#cgroundName')?.textContent ?? document.title.split(' - ')[1] ?? '').replace(/, UT\s*$/, '').trim(),
+          campsite_id: query.get('siteId'),
+          site_label: `Site ${link.textContent.trim()}`,
+          loop: row.querySelector('.loopName')?.textContent.trim() ?? '',
+          arrival_date: isoDate(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)),
+        },
+      };
+    },
+    async opens({ item }) {
+      const res = await chrome.runtime.sendMessage({ type: 'utah.opens', item }).catch(() => null);
+      return res?.ok ? { at: new Date(res.value) } : { note: res?.error };
+    },
+  };
+
+  const adapter = () => (location.hostname === 'utahstateparks.reserveamerica.com' || document.querySelector('.siteListLabel') ? utah : recreation);
+  const readCell = (target) => adapter().read(target);
 
   function close() { host?.remove(); host = null; }
 
@@ -97,14 +145,14 @@
           item: { ...cell.item, nights: Number($('#nights').value), release_time_iso: new Date($('#opens').value).toISOString() },
         });
       } catch { res = { error: 'The extension was updated. Refresh this page and try again.' }; }
-      $('#msg').textContent = res?.ok ? 'Scheduled. It will be added to your cart when it opens.' : res?.error ?? 'Could not schedule';
+      $('#msg').textContent = res?.ok ? 'Scheduled. It will be held for you when it opens.' : res?.error ?? 'Could not schedule';
       if (!res?.ok) $('[type=submit]').disabled = false;
     };
-    const release = await readRelease(cell);
+    const { at: release, note } = await adapter().opens(cell);
     if (host !== mine) return; // closed or reopened meanwhile
     document.body.append(host);
     if (release) $('#opens').value = `${isoDate(release)}T${two(release.getHours())}:${two(release.getMinutes())}`;
-    $('#msg').textContent = release ? 'Opening time read from Recreation.gov.' : 'Could not read the opening time. Enter it yourself.';
+    $('#msg').textContent = release ? adapter().source : note ?? 'Could not read the opening time. Enter it yourself.';
     $('[type=submit]').disabled = false;
     $('#nights').focus();
   }
@@ -120,14 +168,14 @@
 
   // Outline squares that are already scheduled. The grid re-renders, so repaint.
   const style = document.createElement('style');
-  style.textContent = '#availability-table [data-campsite-scheduled] { outline: 3px solid #2e7d32; outline-offset: -3px; }';
+  style.textContent = '[data-campsite-scheduled] { outline: 3px solid #2e7d32; outline-offset: -3px; }';
   document.head?.append(style);
   async function paint() {
     if (!chrome.runtime?.id) { clearInterval(timer); return; } // extension reloaded
-    if (!document.querySelector('#availability-table')) return;
+    if (!document.querySelector(adapter().grid)) return;
     const { schedules = [] } = await chrome.storage.local.get('schedules');
-    const wanted = new Set(schedules.filter((s) => s.status === 'SCHEDULED').map((s) => `${s.campsite_id} ${s.arrival_date}`));
-    for (const td of document.querySelectorAll('#availability-table td.not-yet-released')) {
+    const wanted = new Set(schedules.filter((s) => ['SCHEDULED', 'WATCHING'].includes(s.status) && s.base === location.origin).map((s) => `${s.campsite_id} ${s.arrival_date}`));
+    for (const td of document.querySelectorAll(adapter().cells)) {
       const cell = wanted.size ? readCell(td) : null;
       td.toggleAttribute('data-campsite-scheduled', Boolean(cell && wanted.has(`${cell.item.campsite_id} ${cell.item.arrival_date}`)));
     }

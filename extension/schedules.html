@@ -18,21 +18,31 @@
   a { color: var(--accent); font-weight: 600; }
   button { font: inherit; font-size: 13px; padding: 4px 10px; margin-left: 6px; cursor: pointer; }
   .bar button { margin: 0 6px 0 0; }
-  tr[data-status="IN_CART"] td:nth-child(4), tr[data-status="RUNNING"] td:nth-child(4) { color: var(--accent); font-weight: 600; }
+  tr[data-status="IN_CART"] td:nth-child(4), tr[data-status="RUNNING"] td:nth-child(4), tr[data-status="WATCHING"] td:nth-child(4) { color: var(--accent); font-weight: 600; }
   tr[data-status="NEEDS_YOU"] td:nth-child(4) { color: light-dark(#b3261e, #f2b8b5); font-weight: 600; }
-  #message { min-height: 1.5em; margin-top: 12px; }
+  section { border-top: 2px solid var(--line); margin-top: 28px; padding-top: 20px; }
+  h2 { font-size: 19px; margin: 0 0 4px; } h2 a { font-size: 13px; font-weight: 400; margin-left: 8px; }
+  .message { min-height: 1.5em; margin-top: 8px; }
   footer { color: var(--muted); font-size: 12px; margin-top: 32px; }
 </style>
 <h1>Scheduled reservations</h1>
-<p>When a site opens, it is added to your cart and you get an alert. You then have 15 minutes to check out and pay yourself. Sites that open at the same moment are tried from top to bottom, and only the first one that succeeds is held.</p>
-<p>Keep the browser open, the computer awake, and Recreation.gov signed in with an empty cart.</p>
-<div class="bar"><button id="check">Check sign-in and cart</button><button id="clear" hidden>Clear finished</button></div>
-<div id="message" role="status"></div>
-<div id="empty" hidden>Nothing scheduled yet. On a campground's availability grid, right-click an <b>NR</b> square.</div>
-<div class="scroll"><table id="table" hidden>
-  <thead><tr><th>Site</th><th>Stay</th><th>Opens (your time)</th><th>Status</th><th></th></tr></thead>
-  <tbody></tbody>
-</table></div>
+<p>Sites that open at the same moment on one website are tried from top to bottom, and only the first one that succeeds is held. You always finish and pay yourself. Keep the browser open, the computer awake, and stay signed in with an empty cart.</p>
+<div class="bar"><button id="update" hidden></button></div>
+<main id="websites"></main>
+<template id="website">
+  <section>
+    <h2></h2>
+    <p class="hold"></p>
+    <div class="bar"><button class="check">Check sign-in and cart</button><button class="clear" hidden>Clear finished</button></div>
+    <div class="message" role="status"></div>
+    <p class="empty" hidden></p>
+    <div class="scroll"><table hidden>
+      <thead><tr><th>Site</th><th>Stay</th><th>Opens (your time)</th><th>Status</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</template>
 <footer id="version"></footer>
+<script type="module" src="update-button.js"></script>
 <script type="module" src="schedules.js"></script>
 </html>
