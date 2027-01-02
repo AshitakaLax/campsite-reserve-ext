@@ -3,7 +3,7 @@
 import { existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { autoPayProblems } from '../extension/core/checkout.js';
-import { DEFAULT_UI } from './ui.js';
+import { DEFAULT_UI } from '../extension/core/ui.js';
 
 const re = (s) => new RegExp(s, 'i');
 

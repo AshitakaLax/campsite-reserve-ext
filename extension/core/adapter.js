@@ -65,7 +65,7 @@ function retryAfterMs(headers) {
 }
 
 // Classes shared by both endpoints (design §6 error matrix).
-function classifyFailure(contract, res) {
+export function classifyFailure(contract, res) {
   const { status, body = '', headers = {}, redirectedToLogin } = res;
   if (res.error === 'NO_AUTH_TOKEN' || status === 401 || redirectedToLogin) return { status: 'AUTH_EXPIRED' };
   if (status === 429) return { status: 'RATE_LIMITED', retry_after_ms: retryAfterMs(headers) };

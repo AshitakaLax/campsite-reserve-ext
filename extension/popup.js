@@ -11,6 +11,7 @@ async function render() {
   $('events').textContent = events.slice(-12).map((e) => `${e.ts.slice(11, 23)} ${e.event} ${e.rank ?? ''} ${e.class ?? ''}`).join('\n');
 }
 
+$('schedules').onclick = () => chrome.runtime.sendMessage({ type: 'schedule.open' });
 $('arm').onclick = async () => {
   $('error').textContent = '';
   try {

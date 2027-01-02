@@ -2,7 +2,7 @@
 import { syncClock, waitUntil, monotonicNow } from './clock.js';
 import { runWaterfall } from './waterfall.js';
 
-export async function runRelease({ config, runner, base, log = () => {}, signal, canEscalate, hooks = {}, clockSync = syncClock }) {
+export async function runRelease({ config, runner, base, log = () => {}, signal, canEscalate, hooks = {}, clockSync = syncClock, lateMs }) {
   const { timing, target, campsite_shortlist: shortlist } = config;
   const release = Date.parse(target.release_time_iso);
   let offset = 0;
@@ -10,7 +10,7 @@ export async function runRelease({ config, runner, base, log = () => {}, signal,
   const until = (ms) => waitUntil(ms, serverNow, signal);
   const disarmed = { outcome: 'ABORTED', reason: 'DISARMED', index: 0 };
 
-  if (!timing.dry_run && serverNow() > release + timing.max_release_wait_seconds * 1000) {
+  if (!timing.dry_run && serverNow() > release + (lateMs ?? timing.max_release_wait_seconds * 1000)) {
     return { outcome: 'ABORTED', reason: 'RELEASE_TIME_PASSED', index: 0 };
   }
 
@@ -29,7 +29,7 @@ export async function runRelease({ config, runner, base, log = () => {}, signal,
   await precheck(); // early warning; the user still has time to fix it
 
   if (!(await until(release - timing.clock_sync_lead_seconds * 1000))) return disarmed;
-  const sync = await clockSync(`${base}/`);
+  const sync = await clockSync(`${base}/api/accounts/status`);
   offset = sync.offset_ms;
   log({ event: 'CLOCK_SYNC', ...sync });
 

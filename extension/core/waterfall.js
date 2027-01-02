@@ -3,6 +3,7 @@
 // higher rank returned a definitive failure.
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const AMBIGUITY_GRACE_MS = 500;
+const MAX_SAFE_RETRIES = 5;
 
 export async function runWaterfall({
   shortlist, startIndex = 0, runner, config, t0 = Date.now(),
@@ -42,7 +43,7 @@ export async function runWaterfall({
       const result = await runner.attemptAddToCart(site);
       log({
         event: 'ATTEMPT_ADD_TO_CART', runner: runner.name, rank: site.rank, site_id: site.campsite_id,
-        http_status: result.http_status, latency_ms: result.latency_ms, class: result.status, offset_ms: Math.round(now() - t0),
+        http_status: result.http_status, latency_ms: result.latency_ms, class: result.status, detail: result.detail, offset_ms: Math.round(now() - t0),
       });
 
       if (result.status === 'CART_WON') return won(site, result, i);
@@ -70,6 +71,14 @@ export async function runWaterfall({
       }
 
       if (result.status === 'CAPTCHA_REQUIRED' || result.status === 'AUTH_EXPIRED') {
+        return paused(result.status, site, i);
+      }
+
+      // Nothing was sent to the cart (e.g. the page failed to load): retrying is safe.
+      if (result.cart_untouched) {
+        errors += 1;
+        if (errors < MAX_SAFE_RETRIES) { await sleep(500 * errors); continue; }
+        if (canEscalate) return escalate(result.status, i, result.detail);
         return paused(result.status, site, i);
       }
 

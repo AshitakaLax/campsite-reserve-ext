@@ -13,15 +13,17 @@ export function estimateOffset(samples) {
   return { offset_ms: Math.round(mids[mids.length >> 1]), error_ms: 500 };
 }
 
+// recreation.gov's CDN serves cached responses whose Date can be minutes old, so every
+// request is unique and any response that still came from a cache is discarded.
 export async function syncClock(url, { samples = 12, spacingMs = 170, fetchImpl = fetch, now = monotonicNow } = {}) {
   const taken = [];
   for (let i = 0; i < samples; i++) {
     const sent = now();
     try {
-      const res = await fetchImpl(url, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(3000) });
+      const res = await fetchImpl(`${url}?cb=${Date.now()}${i}`, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(3000) });
       const received = now();
       const date = Date.parse(res.headers.get('date'));
-      if (Number.isFinite(date)) taken.push({ sent, received, date });
+      if (Number.isFinite(date) && !Number(res.headers.get('age'))) taken.push({ sent, received, date });
     } catch { /* a lost sample only widens the bound */ }
     await new Promise((r) => setTimeout(r, spacingMs));
   }
