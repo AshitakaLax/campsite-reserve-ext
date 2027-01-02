@@ -85,7 +85,8 @@ export function loadConfig(raw) {
     const ranks = list.map((s) => s.rank).sort((a, b) => a - b);
     if (!ranks.every((r, i) => r === i + 1)) errors.push('campsite_shortlist ranks must be unique, contiguous, starting at 1');
     if (!list.every((s) => /^\d+$/.test(s.campsite_id ?? ''))) errors.push('every campsite_id must be a numeric string');
-    if (new Set(list.map((s) => s.campsite_id)).size !== list.length) errors.push('campsite_id values must be unique');
+    // Scheduled entries carry their own dates, so one site may appear once per arrival date.
+    if (new Set(list.map((s) => `${s.campsite_id} ${s.arrival_date ?? ''}`)).size !== list.length) errors.push('campsite_id values must be unique');
     c.campsite_shortlist = [...list].sort((a, b) => a.rank - b.rank);
   }
 

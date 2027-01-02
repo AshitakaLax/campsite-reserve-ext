@@ -325,8 +325,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 const handlers = {
   'schedule.add': async ({ item }, sender) => {
     // The page supplies the details, but not where it is.
-    const entry = createSchedule({ ...item, base: new URL(sender.url).origin }, (await chrome.storage.local.get('schedules')).schedules ?? []);
-    await updateSchedules((list) => [...list, entry]);
+    const base = new URL(sender.url).origin;
+    // Validate inside the queue, so two tabs cannot both pass the duplicate check.
+    await updateSchedules((list) => [...list, createSchedule({ ...item, base }, list)]);
     tick().catch(() => {});
   },
   'schedule.open': () => openSchedules(),

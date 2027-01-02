@@ -81,6 +81,25 @@ test('right-click schedules a site, and the page lists, reorders and cancels', {
   }
 });
 
+test('two tabs scheduling the same square store it once', { timeout: 60000 }, async () => {
+  const mock = await startMock();
+  const { context, worker } = await launch();
+  try {
+    const tabs = [await context.newPage(), await context.newPage()];
+    for (const page of tabs) {
+      await page.goto(`${mock.url}/camping/campgrounds/233854/availability`);
+      await square(page, '040', 4).click({ button: 'right' });
+      await page.getByText('Opening time read from Recreation.gov.').waitFor();
+    }
+    await Promise.all(tabs.map((p) => p.evaluate(() => document.querySelector('#campsite-reserve-panel').shadowRoot.querySelector('form').requestSubmit())));
+    await Promise.all(tabs.map((p) => p.getByText(/Scheduled. It will|already scheduled/).waitFor()));
+    assert.equal((await stored(worker)).length, 1);
+  } finally {
+    await context.close();
+    await mock.close();
+  }
+});
+
 test('a scheduled site is added to the cart once it opens', { timeout: 60000 }, async () => {
   const mock = await startMock({ scenario: 'not_open' }); // opens a moment late
   const { context, worker, id } = await launch();

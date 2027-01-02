@@ -55,3 +55,11 @@ test('clock sync ignores cached Date headers', async () => {
   assert.equal(new Set(urls).size, 8);
   assert.ok(Math.abs(sync.offset_ms) <= 600, String(sync.offset_ms));
 });
+
+test('one site with two arrival dates opening together is a valid group', () => {
+  const release_time_iso = new Date(Date.now() + 1e6).toISOString();
+  const first = createSchedule(input({ release_time_iso }), []);
+  const second = createSchedule(input({ release_time_iso, arrival_date: '2027-08-01' }), [first]);
+  const list = groupConfig(nextGroup([first, second]).entries).campsite_shortlist;
+  assert.deepEqual(list.map((s) => s.arrival_date), ['2027-07-31', '2027-08-01']);
+});
