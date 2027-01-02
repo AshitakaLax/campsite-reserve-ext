@@ -70,6 +70,8 @@ export async function runWaterfall({
         continue;
       }
 
+      if (result.status === 'NEEDS_HUMAN') return paused(result.reason, site, i);
+
       if (result.status === 'CAPTCHA_REQUIRED' || result.status === 'AUTH_EXPIRED') {
         return paused(result.status, site, i);
       }

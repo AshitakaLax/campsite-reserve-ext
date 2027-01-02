@@ -1,17 +1,22 @@
+import { SITES } from './core/sites.js';
+import { campsiteUrl } from './core/utah.js';
+
 const $ = (id) => document.getElementById(id);
 const LABELS = {
-  SCHEDULED: 'Scheduled', RUNNING: 'Running', IN_CART: 'In your cart: finish checkout', UNAVAILABLE: 'Taken',
+  SCHEDULED: 'Scheduled', RUNNING: 'Running', WATCHING: 'Not open yet, checking every minute', IN_CART: 'In your cart: finish checkout', UNAVAILABLE: 'Taken',
   SKIPPED: 'Skipped', NEEDS_YOU: 'Needs you', MISSED: 'Missed',
 };
 const REASONS = {
   AUTH_EXPIRED: 'You were signed out', CAPTCHA_REQUIRED: 'The site asked for a CAPTCHA', CART_NOT_EMPTY: 'Your cart was not empty',
   AMBIGUOUS_CART_STATE: 'Could not read your cart: check it', RELEASE_WINDOW_NEVER_OPENED: 'It never opened', RATE_LIMITED: 'The site asked us to slow down',
+  CHECK_PAGE: 'Look at the booking page: it may be held',
   INTERRUPTED: 'The browser stopped mid-run: check your cart',
 };
 
-const send = async (message) => {
-  const res = await chrome.runtime.sendMessage(message);
-  $('message').textContent = res?.ok ? res.value ?? '' : res?.error ?? 'No reply from the extension';
+const sections = new Map(); // website id -> <section>
+const send = async (message, site) => {
+  const res = await chrome.runtime.sendMessage({ ...message, site });
+  sections.get(site).querySelector('.message').textContent = res?.ok ? res.value ?? '' : res?.error ?? 'No reply from the extension';
 };
 const day = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -41,15 +46,18 @@ function button(text, title, onclick, disabled = false) {
   return b;
 }
 
-async function render() {
-  const { schedules = [] } = await chrome.storage.local.get('schedules');
-  const order = (s) => (s.status === 'RUNNING' ? 0 : s.status === 'SCHEDULED' ? 1 : 2);
+const siteLink = (s) => (s.site === 'utah' ? campsiteUrl(s.base, s) : `${s.base}/camping/campsites/${encodeURIComponent(s.campsite_id)}`);
+
+function renderSection(section, site, schedules) {
+  const find = (selector) => section.querySelector(selector);
+  const act = (message) => send(message, site);
+  const order = (s) => (s.status === 'RUNNING' ? 0 : ['SCHEDULED', 'WATCHING'].includes(s.status) ? 1 : 2);
   const rows = schedules.map((s, i) => ({ s, i })).sort((a, b) => order(a.s) - order(b.s)
     || (order(a.s) === 2 ? Date.parse(b.s.release_time_iso) - Date.parse(a.s.release_time_iso) : Date.parse(a.s.release_time_iso) - Date.parse(b.s.release_time_iso))
     || a.i - b.i);
-  $('empty').hidden = rows.length > 0;
-  $('table').hidden = rows.length === 0;
-  $('clear').hidden = !rows.some(({ s }) => order(s) === 2);
+  find('.empty').hidden = rows.length > 0;
+  find('table').hidden = rows.length === 0;
+  find('.clear').hidden = !rows.some(({ s }) => order(s) === 2);
   const body = document.createElement('tbody');
   let previous = null;
   for (const { s } of rows) {
@@ -57,31 +65,45 @@ async function render() {
     row.dataset.status = s.status;
     const pending = s.status === 'SCHEDULED';
     const link = document.createElement('a');
-    Object.assign(link, { href: `${s.base}/camping/campsites/${encodeURIComponent(s.campsite_id)}`, target: '_blank', rel: 'noopener', textContent: s.site_label });
+    Object.assign(link, { href: siteLink(s), target: '_blank', rel: 'noopener', textContent: s.site_label });
     cell(row, link, s.facility_name);
     cell(row, `${day(s.arrival_date)} → ${day(s.departure_date)}`, `${s.nights} night${s.nights > 1 ? 's' : ''}`);
     const release = Date.parse(s.release_time_iso);
     cell(row, new Date(release).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), pending ? 'x' : '');
     if (pending) Object.assign(row.cells[2].lastChild, { className: 'countdown', textContent: countdown(release - Date.now()) }).dataset.until = release;
-    const status = cell(row, LABELS[s.status] ?? s.status, s.status === 'IN_CART' ? 'x' : REASONS[s.reason] ?? s.reason);
-    if (s.status === 'IN_CART') Object.assign(status.lastChild, { className: 'countdown', textContent: countdown(s.expires - Date.now()) }).dataset.until = s.expires;
+    const status = cell(row, LABELS[s.status] ?? s.status, s.expires ? 'x' : REASONS[s.reason] ?? s.reason);
+    if (s.expires) Object.assign(status.lastChild, { className: 'countdown', textContent: countdown(s.expires - Date.now()) }).dataset.until = s.expires;
     const actions = row.insertCell();
     const shares = pending && previous?.status === 'SCHEDULED' && previous.release_time_iso === s.release_time_iso;
-    if (shares) actions.append(button('↑', `Try ${s.site_label} before ${previous.site_label}`, () => send({ type: 'schedule.up', id: s.id, before: previousId(rows, s) })));
+    if (shares) actions.append(button('↑', `Try ${s.site_label} before ${previous.site_label}`, () => act({ type: 'schedule.up', id: s.id, before: previousId(rows, s) })));
     if (s.status !== 'RUNNING') {
-      actions.append(button(pending ? 'Cancel' : 'Remove', `${pending ? 'Cancel' : 'Remove'} ${s.site_label}, ${s.arrival_date}`, () => send({ type: 'schedule.remove', id: s.id })));
-    } else actions.append(button('Stop', `Stop ${s.site_label}`, () => send({ type: 'schedule.stop' })));
+      actions.append(button(order(s) === 1 ? 'Cancel' : 'Remove', `${order(s) === 1 ? 'Cancel' : 'Remove'} ${s.site_label}, ${s.arrival_date}`, () => act({ type: 'schedule.remove', id: s.id })));
+    } else actions.append(button('Stop', `Stop ${s.site_label}`, () => act({ type: 'schedule.stop' })));
     previous = s;
   }
-  $('table').tBodies[0].replaceWith(body);
+  find('table').tBodies[0].replaceWith(body);
+}
+async function render() {
+  const { schedules = [] } = await chrome.storage.local.get('schedules');
+  for (const [site, section] of sections) renderSection(section, site, schedules.filter((s) => (s.site ?? 'recreation') === site));
 }
 const previousId = (rows, s) => rows[rows.findIndex((r) => r.s.id === s.id) - 1].s.id;
 
-$('check').onclick = async () => {
-  $('message').textContent = 'Checking your sign-in and cart…';
-  await send({ type: 'schedule.check' });
-};
-$('clear').onclick = () => send({ type: 'schedule.clear' });
+for (const site of Object.values(SITES)) {
+  const section = $('website').content.firstElementChild.cloneNode(true);
+  section.id = site.id;
+  const link = Object.assign(document.createElement('a'), { href: site.base, target: '_blank', rel: 'noopener', textContent: 'Open website' });
+  section.querySelector('h2').append(site.name, link);
+  section.querySelector('.hold').textContent = site.hold;
+  section.querySelector('.empty').textContent = `Nothing scheduled. ${site.help}`;
+  section.querySelector('.check').onclick = async () => {
+    section.querySelector('.message').textContent = 'Checking your sign-in and cart…';
+    await send({ type: 'schedule.check' }, site.id);
+  };
+  section.querySelector('.clear').onclick = () => send({ type: 'schedule.clear' }, site.id);
+  sections.set(site.id, section);
+  $('websites').append(section);
+}
 $('version').textContent = `Version ${chrome.runtime.getManifest().version}`;
 chrome.storage.onChanged.addListener((changes) => { if (changes.schedules) render(); });
 setInterval(() => document.querySelectorAll('.countdown').forEach((e) => { e.textContent = countdown(Number(e.dataset.until) - Date.now()); }), 1000);

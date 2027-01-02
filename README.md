@@ -1,9 +1,9 @@
 # campsite-reserve-ext
 
-Timed, single-account Recreation.gov cart helper: a Manifest V3 Chrome extension (fast
+Timed, single-account campsite helper for Recreation.gov and Utah State Parks: a Manifest V3 Chrome extension (fast
 path), a Playwright fallback, and a small local coordinator.
 
-> **Read first.** Recreation.gov restricts automated access and third-party automated
+> **Read first.** Booking sites such as Recreation.gov restrict automated access and third-party automated
 > purchasing. Using this against the live site can get your account suspended or your
 > reservations cancelled. It does not bypass CAPTCHAs or rate limits: it stops and alerts you.
 > `CART_ONLY` is the default.
@@ -14,6 +14,8 @@ path), a Playwright fallback, and a small local coordinator.
 | :--- | :--- |
 | Waterfall, checkout gates, handoff, extension, coordinator | Tested against the local mock, in Chromium |
 | Right-click scheduling, opening time, availability feed, calendar date selection | Checked against the live public pages, 2027-01-02 |
+| Utah State Parks: grid squares, booking window, opening time, date selection, signed-out detection | Checked against the live public pages, 2027-01-02 |
+| Utah State Parks: what follows **Book these Dates** when signed in, and the cart page | **Not verified**; an unrecognized page stops the run and alerts you |
 | Live `Add to Cart` result, signed-in cart, checkout and pay selectors | **Not verified** (need a signed-in session); see `extension/core/ui.js` |
 | Live fast-path endpoints | **Not included.** You supply them (below) |
 
@@ -44,6 +46,22 @@ pay within 15 minutes**; scheduled sites never pay automatically. No coordinator
   Recreation.gov tab from five minutes before opening.
 - Sites opening at the same moment are tried top to bottom, and only the first success is held.
 - After installing or updating the extension, refresh open Recreation.gov tabs.
+
+### Utah State Parks
+
+On a park's **Date Range Availability** grid at utahstateparks.reserveamerica.com, right-click an
+**X**, or a small **a** in a triangle. The opening time is worked out from that site's own
+"Max Reservation Window" (4 months for campsites, 11 for some group areas) and is midnight
+Mountain Time. An X inside the window means closed or taken, and is refused.
+
+- It retries every 2 seconds for 3 minutes, then checks once a minute for 12 hours in case
+  the dates open late.
+- It presses **Book these Dates** once and leaves the tab on the page that follows. **Finish and pay
+  there yourself, right away.** An unrecognized page counts as a possible hold: nothing else is
+  tried on that website for 15 minutes.
+- The cart page cannot be confirmed as empty yet, so check it yourself beforehand.
+
+The schedules page has a separate section for each website.
 
 ## Updates
 

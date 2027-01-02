@@ -6,7 +6,9 @@ import { runRelease } from './core/release.js';
 import { buildHandoff } from './core/handoff.js';
 import { holdExpiresAt } from './core/checkout.js';
 import { createDomRunner } from './core/dom-runner.js';
-import { createSchedule, nextGroup, groupConfig, groupResults, PENDING, LATE_GRACE_MS } from './core/schedule.js';
+import { createUtahRunner, campsiteUrl, parseCampsite, openingTime } from './core/utah.js';
+import { SITES, WATCH_MS } from './core/sites.js';
+import { createSchedule, nextGroup, groupConfig, groupResults, liveHold, dueAt, PENDING, WATCHING, LATE_GRACE_MS } from './core/schedule.js';
 import { findUpdate } from './core/update.js';
 
 const HOST = 'com.campsite_reserve.coordinator';
@@ -173,7 +175,7 @@ function pageDriver(tabId) {
   return {
     navigate: navigateTab(tabId),
     async run(func, arg) {
-      const [frame] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [arg] });
+      const [frame] = await chrome.scripting.executeScript({ target: { tabId }, func, args: arg === undefined ? [] : [arg] });
       if (frame?.result === undefined || frame.result === null) throw new Error('page went away');
       return frame.result;
     },
@@ -185,14 +187,62 @@ async function focusTab(tab) {
   await chrome.windows.update(tab.windowId, { focused: true });
 }
 
+/** A public page, read without the user's session so nothing in their tab changes. */
+async function fetchPage(url) {
+  const res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+  const wait = Number(res.headers.get('retry-after'));
+  return { status: res.status, body: await res.text(), retryAfterMs: wait > 0 ? wait * 1000 : undefined };
+}
+
+function createRunner(website, { base, config, tab }) {
+  const driver = tab && pageDriver(tab.id);
+  return website.id === 'utah' ? createUtahRunner({ driver, base, fetchPage }) : createDomRunner({ driver, base, config });
+}
+
+/** What to do with sites that did not open on time: keep checking them for 12 hours. */
+const watchPatch = (s) => ({ id: s.id, status: WATCHING, due_at: undefined, reason: undefined, watch_until: s.watch_until ?? Date.parse(s.release_time_iso) + WATCH_MS, next_check: 0 });
+
+let watchRunning = false;
+/** One background read per watched site per minute. The tab is only used once a site opens. */
+async function watchOnce() {
+  if (active || watchRunning) return;
+  watchRunning = true;
+  try {
+    const { schedules = [] } = await chrome.storage.local.get('schedules');
+    const now = Date.now();
+    const results = [];
+    for (const s of schedules.filter((x) => x.status === WATCHING && (x.next_check ?? 0) <= now)) {
+      if (liveHold(schedules, s.site)) continue; // never work towards a second hold
+      if (now > s.watch_until) {
+        results.push({ id: s.id, status: 'NEEDS_YOU', reason: 'RELEASE_WINDOW_NEVER_OPENED' });
+        continue;
+      }
+      const seen = await createRunner(SITES[s.site], { base: s.base }).peek(s).catch(() => ({ status: 'TRANSIENT_ERROR' }));
+      await log({ event: 'WATCH', site_id: s.campsite_id, class: seen.status });
+      if (seen.status === 'READY') results.push({ id: s.id, status: PENDING, due_at: now });
+      else if (seen.status === 'SITE_UNAVAILABLE') results.push({ id: s.id, status: 'UNAVAILABLE' });
+      else results.push({ id: s.id, next_check: now + (['RATE_LIMITED', 'CAPTCHA_REQUIRED'].includes(seen.status) ? 5 : 1) * 60_000 - 5000 });
+    }
+    // Only touch entries that are still being watched: the user may have cancelled one.
+    if (results.length) {
+      await updateSchedules((list) => list.map((s) => (s.status === WATCHING ? { ...s, ...results.find((r) => r.id === s.id) } : s)));
+    }
+  } finally { watchRunning = false; }
+}
+
 /** Starts the next group once it is within 10 minutes; otherwise sets an alarm for it. */
 async function tick() {
   if (active) return;
+  await watchOnce();
   const { schedules = [] } = await chrome.storage.local.get('schedules');
   const group = nextGroup(schedules);
   if (!group || active) return;
   const now = Date.now();
   if (now > group.release + LATE_GRACE_MS) {
+    if (SITES[group.entries[0].site]?.watch && now < group.release + WATCH_MS) {
+      await applyResults(group.entries.map(watchPatch)); // late, but it may still be free
+      return tick();
+    }
     await applyResults(group.entries.map((s) => ({ id: s.id, status: 'MISSED', reason: 'The browser was not running' })));
     await notify('Missed a scheduled reservation', group.entries.map((s) => s.site_label).join(', '));
     return tick();
@@ -222,18 +272,43 @@ async function runGroup() {
     if (!group) return;
     entries = group.entries;
     const config = groupConfig(entries);
+    const website = SITES[entries[0].site ?? 'recreation'];
+    if (liveHold((await chrome.storage.local.get('schedules')).schedules, website.id)) {
+      await applyResults(entries.map((s) => ({ id: s.id, status: 'NEEDS_YOU', reason: 'CART_NOT_EMPTY' })));
+      await notify(`${website.name}: not attempted`, 'Another site may still be held for you. Finish or release it first.', config);
+      return;
+    }
     await applyResults(entries.map((s) => ({ id: s.id, status: 'RUNNING' })));
     const base = baseUrl(config);
     const tab = await siteTab(base);
     await focusTab(tab); // background tabs are throttled
-    const runner = createDomRunner({ driver: pageDriver(tab.id), base, config });
+    const runner = createRunner(website, { base, config, tab });
     const result = await runRelease({
       config, runner, base, log, canEscalate: false, signal: lock.controller.signal, lateMs: LATE_GRACE_MS,
-      hooks: { warn: (reason) => notify('Check before your site opens', WARNINGS[reason] ?? 'Could not confirm your cart is empty. Open it and check.', config) },
+      clockPath: website.clockPath, unknownCartOk: website.unknownCartOk,
+      hooks: { warn: (reason) => notify(`${website.name}: check before your site opens`, WARNINGS[reason] ?? 'Could not confirm your cart is empty. Open it and check.', config) },
     });
+    if (website.watch && result.reason === 'RELEASE_WINDOW_NEVER_OPENED') {
+      // Entries already passed over were taken; the rest have simply not opened yet.
+      await applyResults(entries.map((s, i) => (i < result.index ? { id: s.id, status: 'UNAVAILABLE' } : watchPatch(s))));
+      await setStatus('IDLE');
+      if (!entries[0].watch_until) await notify(`${website.name}: not open yet`, 'Still checking every minute for 12 hours.', config);
+      return;
+    }
     const expires = result.outcome === 'CART_WON' ? holdExpiresAt(config, result.won_at) : undefined;
-    await applyResults(groupResults(entries, result, expires));
-    await finish(result, config, tab, true);
+    // Utah does not state how long it holds a site, so no countdown is shown for it.
+    await applyResults(groupResults(entries, result, website.stayOnPage ? undefined : expires));
+    if (expires || result.reason === 'CHECK_PAGE') {
+      // Remember the (possible) hold, and stop watching the alternatives to it.
+      const hold_until = expires ?? holdExpiresAt(config, Date.now());
+      const held = entries[result.index];
+      await updateSchedules((list) => list.map((s) => {
+        if (s.id === held.id) return { ...s, hold_until };
+        const alternative = s.status === WATCHING && s.site === held.site && s.release_time_iso === held.release_time_iso;
+        return alternative ? { ...s, status: 'SKIPPED', reason: 'Another site was held' } : s;
+      }));
+    }
+    await finish(result, config, tab, website);
   } catch (e) {
     await applyResults(entries.map((s) => ({ id: s.id, status: 'NEEDS_YOU', reason: e.message })));
     await notify('A scheduled reservation failed', e.message);
@@ -245,21 +320,24 @@ async function runGroup() {
 }
 
 const WARNINGS = {
-  AUTH_EXPIRED: 'You are signed out of Recreation.gov. Sign in now.',
+  AUTH_EXPIRED: 'You are signed out. Sign in now.',
   CART_NOT_EMPTY: 'Your cart is not empty. Check out or empty it now.',
-  CAPTCHA_REQUIRED: 'Recreation.gov is asking for a CAPTCHA.',
+  CAPTCHA_REQUIRED: 'The website is asking for a CAPTCHA.',
 };
 
 /** Lets the user confirm days ahead that sign-in and the cart can be read. */
-async function checkNow() {
+async function checkNow(websiteId) {
+  const website = SITES[websiteId];
+  if (!website) throw new Error('Unknown website');
   if (active) throw new Error('A reservation run is in progress');
   const lock = (active = { controller: new AbortController(), kind: 'check' });
   try {
     const { schedules = [] } = await chrome.storage.local.get('schedules');
-    const base = schedules.find((s) => s.status === PENDING)?.base ?? LIVE_BASE_URL;
+    const base = schedules.find((s) => s.status === PENDING && (s.site ?? 'recreation') === websiteId)?.base ?? website.base;
     const tab = await siteTab(base);
-    const cart = await createDomRunner({ driver: pageDriver(tab.id), base, config: null }).checkCart({ campsite_id: '0' });
+    const cart = await createRunner(website, { base, config: null, tab }).checkCart({ campsite_id: '0' });
     if (cart.state === 'empty') return 'Ready: you are signed in and your cart is empty.';
+    if (website.unknownCartOk && cart.state === 'unknown' && !cart.reason) return 'You are signed in. Check in the opened tab that your cart is empty.';
     throw new Error(WARNINGS[cart.state === 'other' ? 'CART_NOT_EMPTY' : cart.reason] ?? 'Could not confirm your cart is empty. Scheduled runs stop when that happens, so open the cart and check.');
   } finally {
     if (active === lock) active = null;
@@ -277,24 +355,26 @@ const openSchedules = async () => {
 const recover = () => updateSchedules((list) => list.map((s) => {
   if (s.status !== 'RUNNING') return s;
   // Before release nothing was sent, so it is safe to start over.
-  return Date.now() < Date.parse(s.release_time_iso) ? { ...s, status: PENDING } : { ...s, status: 'NEEDS_YOU', reason: 'INTERRUPTED' };
+  return Date.now() < dueAt(s) ? { ...s, status: PENDING } : { ...s, status: 'NEEDS_YOU', reason: 'INTERRUPTED' };
 }));
 
-async function finish(result, config, tab, scheduled = false) {
+/** `scheduled` is the website of a scheduled run, or null for a coordinator-style run. */
+async function finish(result, config, tab, scheduled = null) {
   await log({ event: result.outcome, reason: result.reason, rank: result.site?.rank, site_id: result.site?.campsite_id });
 
   if (result.outcome === 'CART_WON') {
     const expires = holdExpiresAt(config, result.won_at);
-    await setStatus('CART_WON', { site: result.site, expires });
+    await setStatus('CART_WON', { site: result.site, ...(scheduled?.stayOnPage ? {} : { expires }) });
     await chrome.action.setBadgeText({ text: 'HOLD' });
     const focus = config.checkout.cart_only.auto_focus_cart_tab;
-    await chrome.tabs.update(tab.id, { url: `${baseUrl(config)}/cart`, active: focus });
+    // Utah's hold lives on the page it opened, so that tab must not be navigated.
+    await chrome.tabs.update(tab.id, { ...(scheduled?.stayOnPage ? {} : { url: `${baseUrl(config)}/cart` }), active: focus });
     if (focus) await chrome.windows.update(tab.windowId, { focused: true });
     await loaded(tab.id); // let the coordinator's checkout start from a settled page
     // Scheduled runs always stop at the cart; the coordinator only knows its own run.
     const handled = !scheduled && send({ type: 'cart_won', result, expires });
     const manual = config.checkout.mode !== 'CART_ONLY' && !handled ? ' No coordinator connected: finish checkout by hand.' : '';
-    await notify(`Cart hold: ${result.site.site_label}`, `Complete checkout by ${new Date(expires).toLocaleTimeString()}.${manual}`, config);
+    await notify(`Cart hold: ${result.site.site_label}`, scheduled?.stayOnPage ? 'Finish the details and pay on the order page now.' : `Complete checkout by ${new Date(expires).toLocaleTimeString()}.${manual}`, config);
     return;
   }
 
@@ -313,7 +393,7 @@ async function finish(result, config, tab, scheduled = false) {
   await setStatus(result.outcome, { reason: result.reason });
   await focusTab(tab);
   if (!scheduled) send({ type: 'attention', outcome: result.outcome, reason: result.reason });
-  await notify('Campsite Reserve needs you', result.reason, config);
+  await notify('Campsite Reserve needs you', result.reason === 'CHECK_PAGE' ? 'Look at the booking page now: the site may be held for you.' : result.reason, config);
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -379,13 +459,25 @@ const handlers = {
     tick().catch(() => {});
   },
   'schedule.open': () => openSchedules(),
+  /** When does this square open? Read from the site's own stated booking window. */
+  'utah.opens': async ({ item }, sender) => {
+    const site = { campsite_id: String(item.campsite_id), facility_id: String(item.facility_id), arrival_date: item.arrival_date, departure_date: item.arrival_date };
+    if (![site.campsite_id, site.facility_id].every((v) => /^\d+$/.test(v)) || !/^\d{4}-\d\d-\d\d$/.test(site.arrival_date)) throw new Error('Could not read this square');
+    site.departure_date = new Date(Date.parse(site.arrival_date) + 86_400_000).toISOString().slice(0, 10);
+    const { body } = await fetchPage(campsiteUrl(new URL(sender.url).origin, site));
+    const { window } = parseCampsite(body);
+    if (!window) throw new Error('Could not read the booking window. Enter the opening time yourself.');
+    const at = openingTime(site.arrival_date, window);
+    if (!at) throw new Error('This date is already inside the booking window, so X means the site is closed or taken then.');
+    return at;
+  },
 };
 // Only the extension's own pages may call these; content scripts run beside web content.
 const privileged = {
   arm: (m) => arm(m.config, m.contract),
   disarm: () => disarm(),
   'schedule.remove': ({ id }) => updateSchedules((list) => list.filter((s) => s.id !== id || s.status === 'RUNNING')),
-  'schedule.clear': () => updateSchedules((list) => list.filter((s) => [PENDING, 'RUNNING'].includes(s.status))),
+  'schedule.clear': ({ site }) => updateSchedules((list) => list.filter((s) => (s.site ?? 'recreation') !== site || [PENDING, WATCHING, 'RUNNING'].includes(s.status))),
   'schedule.up': ({ id, before }) => updateSchedules((list) => {
     const moved = list.find((s) => s.id === id);
     const rest = list.filter((s) => s.id !== id);
@@ -393,7 +485,7 @@ const privileged = {
     return moved && at >= 0 ? [...rest.slice(0, at), moved, ...rest.slice(at)] : null;
   }),
   'schedule.stop': () => { if (active?.kind === 'schedule') active.controller.abort(); },
-  'schedule.check': () => checkNow(),
+  'schedule.check': ({ site }) => checkNow(site),
   'update.open': async () => { await chrome.tabs.create({ url: chrome.runtime.getURL('update.html') }); },
   'update.check': () => checkForUpdate({ force: true }),
   'update.allowed': () => assertUpdateAllowed(),

@@ -2,14 +2,14 @@
   "manifest_version": 3,
   "name": "Campsite Reserve",
   "version": "1.2.0",
-  "description": "Timed, single-session Recreation.gov cart helper.",
+  "description": "Timed campsite holds for Recreation.gov and Utah State Parks.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "alarms", "scripting", "tabs", "notifications", "nativeMessaging", "offscreen"],
-  "host_permissions": ["https://www.recreation.gov/*", "http://127.0.0.1/*", "http://localhost/*",
+  "host_permissions": ["https://www.recreation.gov/*", "https://utahstateparks.reserveamerica.com/*", "http://127.0.0.1/*", "http://localhost/*",
     "https://api.github.com/*", "https://release-assets.githubusercontent.com/*", "https://objects.githubusercontent.com/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [{
-    "matches": ["https://www.recreation.gov/*", "http://127.0.0.1/*"],
+    "matches": ["https://www.recreation.gov/*", "https://utahstateparks.reserveamerica.com/*", "http://127.0.0.1/*"],
     "js": ["content.js"]
   }],
   "options_page": "schedules.html",
