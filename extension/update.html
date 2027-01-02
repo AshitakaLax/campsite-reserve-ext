@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Update Campsite Reserve</title>
+<style>
+  :root { color-scheme: light dark; --muted: light-dark(#5a655d, #a3aea6); --accent: light-dark(#2e7d32, #81c784); }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 620px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  p { margin: 0 0 14px; } .muted { color: var(--muted); }
+  code { user-select: all; } a { color: var(--accent); }
+  button { font: inherit; padding: 8px 16px; cursor: pointer; }
+  #message { min-height: 1.5em; margin-top: 16px; }
+</style>
+<h1 id="title">Checking for updates…</h1>
+<div id="available" hidden>
+  <p id="explain"></p>
+  <p><button id="install">Download and install</button></p>
+  <p class="muted">Your scheduled reservations are kept. Leave Developer mode on: the extension restarts, so refresh open Recreation.gov tabs afterwards.</p>
+</div>
+<p><button id="check" hidden>Check again</button></p>
+<div id="message" role="status"></div>
+<p id="manual" hidden>To update by hand: <a id="page" target="_blank" rel="noopener">download the zip</a>, unzip it over your extension folder, then click the reload icon on <code>chrome://extensions</code> or <code>edge://extensions</code>.</p>
+<script type="module" src="update.js"></script>
+</html>

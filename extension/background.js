@@ -7,6 +7,7 @@ import { buildHandoff } from './core/handoff.js';
 import { holdExpiresAt } from './core/checkout.js';
 import { createDomRunner } from './core/dom-runner.js';
 import { createSchedule, nextGroup, groupConfig, groupResults, PENDING, LATE_GRACE_MS } from './core/schedule.js';
+import { findUpdate } from './core/update.js';
 
 const HOST = 'com.campsite_reserve.coordinator';
 const LEAD_MS = 10 * 60_000;
@@ -320,7 +321,54 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'reconnect') connect();
   // Every alarm also re-checks the schedule, in case Chrome dropped the exact one.
   ready.then(tick).catch(() => {});
+  checkForUpdate().catch(() => {});
 });
+
+// ---- Updates from GitHub releases ----
+
+const CHECK_EVERY_MS = 6 * 3_600_000;
+
+async function checkForUpdate({ force = false } = {}) {
+  const { updateCheckedAt = 0, update } = await chrome.storage.local.get(['updateCheckedAt', 'update']);
+  const { version } = chrome.runtime.getManifest();
+  // Never poll GitHub during a run: every request then should be for the campsite.
+  if (!force && (active || Date.now() - updateCheckedAt < CHECK_EVERY_MS) && update?.version !== version) return;
+  await chrome.storage.local.set({ updateCheckedAt: Date.now() });
+  const found = await findUpdate(version);
+  if (found) {
+    await chrome.storage.local.set({ update: found });
+    if (!(await chrome.action.getBadgeText({}))) await chrome.action.setBadgeText({ text: 'NEW' });
+  } else {
+    await chrome.storage.local.remove('update');
+    if ((await chrome.action.getBadgeText({})) === 'NEW') await chrome.action.setBadgeText({ text: '' });
+  }
+}
+
+/** Installing restarts the extension, which must never interrupt a reservation. */
+async function assertUpdateAllowed() {
+  const { schedules = [], armed } = await chrome.storage.local.get(['schedules', 'armed']);
+  const due = [nextGroup(schedules)?.release, armed && Date.parse(armed.config.target.release_time_iso)].filter(Boolean);
+  if (active || due.some((t) => t - Date.now() < LEAD_MS + 5 * 60_000)) {
+    throw new Error('A reservation is running or opens within 15 minutes. Update after it finishes.');
+  }
+}
+
+async function restartIntoUpdate() {
+  await assertUpdateAllowed();
+  await chrome.storage.local.set({ updatedFrom: chrome.runtime.getManifest().version });
+  setTimeout(() => chrome.runtime.reload(), 200); // let the reply out first
+}
+
+/** First start after an install: say so, and drop the offer. */
+async function afterUpdate() {
+  const { updatedFrom } = await chrome.storage.local.get('updatedFrom');
+  if (!updatedFrom) return;
+  await chrome.storage.local.remove('updatedFrom');
+  if (updatedFrom === chrome.runtime.getManifest().version) return; // nothing changed: keep offering it
+  await chrome.storage.local.remove('update');
+  await chrome.action.setBadgeText({ text: '' });
+  await chrome.tabs.create({ url: chrome.runtime.getURL('update.html#updated') });
+}
 
 const handlers = {
   'schedule.add': async ({ item }, sender) => {
@@ -346,6 +394,10 @@ const privileged = {
   }),
   'schedule.stop': () => { if (active?.kind === 'schedule') active.controller.abort(); },
   'schedule.check': () => checkNow(),
+  'update.open': async () => { await chrome.tabs.create({ url: chrome.runtime.getURL('update.html') }); },
+  'update.check': () => checkForUpdate({ force: true }),
+  'update.allowed': () => assertUpdateAllowed(),
+  'update.restart': () => restartIntoUpdate(),
 };
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -359,6 +411,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 
 const ready = recover();
 ready.then(tick).catch(() => {});
+afterUpdate().then(() => checkForUpdate()).catch(() => {});
 chrome.runtime.onStartup.addListener(() => {}); // wake when the browser opens
 chrome.alarms.create('reconnect', { periodInMinutes: 0.5 });
 connect();

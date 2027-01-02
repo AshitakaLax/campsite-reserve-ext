@@ -26,7 +26,7 @@
 <h1>Scheduled reservations</h1>
 <p>When a site opens, it is added to your cart and you get an alert. You then have 15 minutes to check out and pay yourself. Sites that open at the same moment are tried from top to bottom, and only the first one that succeeds is held.</p>
 <p>Keep the browser open, the computer awake, and Recreation.gov signed in with an empty cart.</p>
-<div class="bar"><button id="check">Check sign-in and cart</button><button id="clear" hidden>Clear finished</button></div>
+<div class="bar"><button id="update" hidden></button><button id="check">Check sign-in and cart</button><button id="clear" hidden>Clear finished</button></div>
 <div id="message" role="status"></div>
 <div id="empty" hidden>Nothing scheduled yet. On a campground's availability grid, right-click an <b>NR</b> square.</div>
 <div class="scroll"><table id="table" hidden>
@@ -34,5 +34,6 @@
   <tbody></tbody>
 </table></div>
 <footer id="version"></footer>
+<script type="module" src="update-button.js"></script>
 <script type="module" src="schedules.js"></script>
 </html>

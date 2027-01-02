@@ -45,6 +45,20 @@ pay within 15 minutes**; scheduled sites never pay automatically. No coordinator
 - Sites opening at the same moment are tried top to bottom, and only the first success is held.
 - After installing or updating the extension, refresh open Recreation.gov tabs.
 
+## Updates
+
+The extension checks this repository's latest release every six hours. When there is a newer
+one, the icon shows **NEW** and the popup and schedules page show an **Update** button. Click
+it, then **Download and install**. The first time, your browser asks you to choose the folder
+the extension is loaded from and allow changes to it. The zip is verified against GitHub's
+SHA-256 checksum, written into that folder, and the extension restarts itself.
+
+Nothing installs without your click, and updating is refused while a reservation is running
+or opens within 15 minutes. Leave Developer mode on, or the
+browser turns the extension off when it restarts. Keep the folder where it is: moving it makes the browser treat it
+as a different extension, without your scheduled reservations. If your browser refuses the
+folder (for example, directly inside Downloads), use the manual steps shown on the page.
+
 ## Releasing
 
 1. Set the same new version in `extension/manifest.json` and `package.json`.
